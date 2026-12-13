@@ -1,0 +1,427 @@
+---
+title: "Extension"
+author: "Kali Hoechstetter"
+date: "`r Sys.Date()`"
+output: pdf_document
+---
+
+#REPLICATION MATERIALS AVAILABLE HERE: https://dataverse.harvard.edu/dataset.xhtml?persistentId=doi:10.7910/DVN/KRN6TB
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+
+```{r}
+library(haven)
+library(ggplot2)
+library(dplyr)
+library(MatchIt)
+library(cobalt)
+library(tidyr)
+library(tidyverse)
+library(readr)
+library(plm)
+library(marginaleffects)
+library(modelsummary)
+library(sandwich)
+```
+making the dataset at the country-level
+
+```{r}
+dat <- read_dta("/Users/kaliahoechstetter/Desktop/Campbell_Disalvatore_AJPS/Data/dataset_analysis_final.dta")
+
+# Set up panel structure and generate one-year lags
+dat1 <- dat %>%
+  arrange(iso3n, year) %>%
+  group_by(iso3n) %>%
+  mutate(
+    lag_pbmission = lag(pbmission),
+    lag_pbmandate = lag(pbmandate),
+    lag_count_mission = lag(count_mission),
+    lag_lnacled = lag(lnacled),
+    lag_peaceagreement = lag(peaceagreement),
+    lag_std_polex = lag(std_polex),
+    lag_postconf = lag(postconf),
+    lag_lnpop = lag(lnpop),
+    lag_lnaid = lag(lnaid)
+  ) %>%
+  ungroup()
+```
+
+
+```{r}
+#new dataset
+matching_data <- dat1 %>%
+  group_by(iso3n, country_name) %>%
+
+#specifying treatment: if a country has ever received a peacebuilding mission
+mutate(
+    pb_received = max(coalesce(pbmission, 0), na.rm = TRUE)
+) %>%
+  
+  filter(time_mission < 0) %>%
+  
+  summarize(
+    pb_received = first(pb_received),
+    
+    peaceyear = max(peaceyear, na.rm = TRUE),
+    postconf = max(postconf, na.rm = TRUE),
+    peaceagreement = max(peaceagreement, na.rm = TRUE),
+    count_mission = max(count_mission, na.rm = TRUE),
+    
+    lnacled = mean(lnacled, na.rm = TRUE),
+    acled_deaths = mean(acled_deaths, na.rm = TRUE),
+    lnaid = mean(lnaid, na.rm = TRUE),
+    std_polex = mean(std_polex, na.rm = TRUE),
+    lnpop = mean(lnpop, na.rm = TRUE),
+    lntot = mean(lntot, na.rm = TRUE),
+    
+    .groups = "drop"
+  ) %>%
+  
+  drop_na()
+
+```
+
+Mahalanobis distance matching
+```{r}
+Mahalanobis_match <- matchit(
+  pb_received ~
+    peaceyear +
+    postconf + 
+    peaceagreement +
+    count_mission +
+    lnaid +
+    lnacled +
+    acled_deaths +
+    std_polex +
+    lnpop +
+    lntot,
+  data = matching_data,
+  method = "nearest",
+  distance = "mahalanobis",
+  replace = FALSE,
+  ratio = 1
+)
+
+Matched_Mahalanobis <- match.data(Mahalanobis_match)
+```
+Proposenity Score Matching
+```{r}
+PropensityScore_Match <- matchit(
+  pb_received ~
+    peaceyear +
+    postconf + 
+    peaceagreement +
+    count_mission +
+    lnaid +
+    lnacled +
+    acled_deaths +
+    std_polex +
+    lnpop +
+    lntot,
+  data = matching_data,
+  method = "nearest",
+  distance = "glm",
+  link = "logit",
+  replace = FALSE,
+  ratio = 1
+)
+
+Matched_PropensityScore <- match.data(PropensityScore_Match)
+```
+
+Checking Balance
+```{r}
+Balance_MahalanobisMatching <- bal.tab(Mahalanobis_match, un = TRUE)
+
+Balance_PropensityScoreMatching <- bal.tab(PropensityScore_Match, un = TRUE)
+
+Balance_MahalanobisMatching
+Balance_PropensityScoreMatching
+```
+time to plot!
+```{r}
+love.plot(
+  Mahalanobis_match,
+  stats = "mean.diffs",
+  abs = TRUE, 
+  binary = "std",
+  thresholds = c(m = 0.1),
+  colors = c("hotpink", "navyblue"),
+  title = "Mahalanobis Distance Matching"
+)
+
+love.plot(
+  PropensityScore_Match,
+  stats = "mean.diffs",
+  abs = TRUE, 
+  binary = "std",
+  thresholds = c(m = 0.1),
+  colors = c("hotpink", "navyblue"),
+  title = "Propensity Score Matching"
+)
+```
+
+Applying this to the original study: CEM matching
+
+```{r}
+CEM_matching_data <- dat1 %>%
+  group_by(iso3n, country_name) %>%
+
+#specifying treatment: if a country has ever received a peacebuilding mission
+mutate(
+    pb_received = max(coalesce(pbmission, 0), na.rm = TRUE)
+) %>%
+  
+  filter(time_mission < 0) %>%
+  
+  summarize(
+    pb_received = first(pb_received),
+    
+    peaceyear = max(peaceyear, na.rm = TRUE),
+    postconf = max(postconf, na.rm = TRUE),
+    peaceagreement = max(peaceagreement, na.rm = TRUE),
+    count_mission = max(count_mission, na.rm = TRUE),
+    
+    lnacled = mean(lnacled, na.rm = TRUE),
+    acled_deaths = mean(acled_deaths, na.rm = TRUE),
+    lnaid = mean(lnaid, na.rm = TRUE),
+    std_polex = mean(std_polex, na.rm = TRUE),
+    lnpop = mean(lnpop, na.rm = TRUE),
+    lntot = mean(lntot, na.rm = TRUE),
+    
+    cem_w1 = first(cem_w1),
+    .groups = "drop"
+  ) %>%
+  
+  drop_na()
+```
+
+```{r}
+CEM_Balance <- bal.tab(
+  CEM_matching_data %>%
+    select(
+      peaceyear, postconf, peaceagreement, count_mission,lnaid, lnacled, acled_deaths, std_polex, lnpop, lntot
+    ),
+  treat = CEM_matching_data$pb_received, 
+  weights = CEM_matching_data$cem_w1,
+  un = TRUE,
+  binary = "std"
+)
+
+CEM_Balance
+```
+
+```{r}
+love.plot(
+  CEM_Balance,
+  stats = "mean.diffs",
+  abs = TRUE, 
+  binary = "std",
+  thresholds = c(m = 0.1),
+  colors = c("hotpink", "navyblue"),
+  title = "Coarsened Exact Matching"
+)
+```
+REGRESSIONS
+
+```{r}
+CEM_data <- dat1 %>%
+  filter(sample == 1) 
+```
+
+```{r}
+CEM_model_data <- CEM_data %>%
+  drop_na(pbstrict_pol1,
+          lag_pbmission,
+          lag_pbmandate,
+          lag_count_mission,
+          initiative_id,
+          lag_lnacled,
+          lag_peaceagreement,
+          lag_std_polex,
+          lag_postconf,
+          lag_lnpop,
+          lag_lnaid,
+          cem_w1,
+          iso3n)
+```
+
+```{r}
+model1 <- fixest::feglm(
+  pbstrict_pol1 ~ lag_pbmission +
+    lag_count_mission +
+    factor(initiative_id) +
+    lag_lnacled +
+    lag_peaceagreement +
+    lag_std_polex +
+    lag_postconf +
+    lag_lnpop +
+    lag_lnaid,
+  data = CEM_model_data,
+  family = "binomial",
+  weights = ~cem_w1,
+  vcov = ~iso3n
+)
+```
+```{r}
+model2 <- fixest::feglm(
+  pbstrict_pol1 ~ lag_pbmandate +
+    lag_count_mission +
+    factor(initiative_id) +
+    lag_lnacled +
+    lag_peaceagreement +
+    lag_std_polex +
+    lag_postconf +
+    lag_lnpop +
+    lag_lnaid,
+  data = CEM_model_data,
+  family = "binomial",
+  weights = ~cem_w1,
+  vcov = ~iso3n
+)
+```
+
+
+```{r}
+Countries_Mahalanobis <- match.data(Mahalanobis_match) %>%
+  distinct(iso3n)
+
+Countries_PropensityScore <- match.data(PropensityScore_Match) %>%
+  distinct(iso3n)
+
+```
+
+```{r}
+Mahalanobis_data <- dat1 %>%
+  filter(
+    sample == 1,
+    iso3n %in% Countries_Mahalanobis$iso3n
+  )
+
+PropensityScore_data <- dat1 %>%
+  filter(
+    sample == 1,
+    iso3n %in% Countries_PropensityScore$iso3n
+  )
+```
+
+MAHLANOBIS
+
+```{r}
+Mahalanobis_model_data <- Mahalanobis_data %>%
+  tidyr::drop_na(
+    pbstrict_pol1,
+    lag_pbmission,
+    lag_count_mission,
+    initiative_id,
+    lag_lnacled,
+    lag_peaceagreement,
+    lag_std_polex,
+    lag_postconf,
+    lag_lnpop,
+    lag_lnaid,
+    iso3n
+  )
+```
+
+```{r}
+library(fixest)
+Mahalanobis_model1 <- fixest::feglm(
+  pbstrict_pol1 ~ lag_pbmission + lag_count_mission + factor(initiative_id) + lag_lnacled + lag_peaceagreement + lag_std_polex + lag_postconf + lag_lnpop + lag_lnaid, 
+  data = Mahalanobis_model_data,
+  family = "binomial",
+  vcov = ~iso3n
+)
+```
+
+```{r}
+Mahalanobis_model2 <- feglm(
+  pbstrict_pol1 ~ lag_pbmandate + lag_count_mission + factor(initiative_id) + lag_lnacled + lag_peaceagreement + lag_std_polex + lag_postconf + lag_lnpop + lag_lnaid, 
+  data = Mahalanobis_data %>%
+    drop_na(pbstrict_pol1,
+            lag_pbmandate,
+            lag_count_mission,
+            initiative_id,
+            lag_lnacled,
+            lag_peaceagreement,
+            lag_std_polex,
+            lag_postconf,
+            lag_lnpop,
+            lag_lnaid,
+            iso3n
+    ),
+  family = "binomial",
+  vcov = ~iso3n
+)
+  
+```
+
+model 1 - psm
+```{r}
+PropensityScore_model1 <- feglm(
+  pbstrict_pol1 ~ lag_pbmission + lag_count_mission + factor(initiative_id) + lag_lnacled + lag_peaceagreement + lag_std_polex + lag_postconf + lag_lnpop + lag_lnaid, 
+  data = PropensityScore_data %>%
+    drop_na(pbstrict_pol1,
+            lag_pbmission,
+            lag_count_mission,
+            initiative_id,
+            lag_lnacled,
+            lag_peaceagreement,
+            lag_std_polex,
+            lag_postconf,
+            lag_lnpop,
+            lag_lnaid,
+            iso3n
+    ),
+  family = "binomial",
+  vcov = ~iso3n
+)
+```
+model 2 -PSM
+```{r}
+PropensityScore_model2 <- feglm(
+  pbstrict_pol1 ~ lag_pbmandate + lag_count_mission + factor(initiative_id) + lag_lnacled + lag_peaceagreement + lag_std_polex + lag_postconf + lag_lnpop + lag_lnaid, 
+  data = PropensityScore_data %>%
+    drop_na(pbstrict_pol1,
+            lag_pbmandate,
+            lag_count_mission,
+            initiative_id,
+            lag_lnacled,
+            lag_peaceagreement,
+            lag_std_polex,
+            lag_postconf,
+            lag_lnpop,
+            lag_lnaid,
+            iso3n
+    ),
+  family = "binomial",
+  vcov = ~iso3n
+)
+```
+Making the comparison table 
+```{r}
+models <- list(
+  "CEM: Mission" = model1,
+  "Mahalanobis: Mission" = Mahalanobis_model1,
+  "PSM: Mission" = PropensityScore_model1,
+  "CEM: Mandate" = model2,
+  "Mahalanobis: Mandate" = Mahalanobis_model2,
+  "PSM: Mandate" = PropensityScore_model2
+)
+
+modelsummary(
+  models,
+  statistic = "({std.error})",
+  stars = TRUE,
+  coef_map = c(
+    "lag_pbmission" = "Lagged PB mission",
+    "lag_pbmandate" = "Lagged PB mandate"
+  ),
+  gof_map = "nobs",
+  title = "Comparison of Matching Estimators"
+)
+```
+
