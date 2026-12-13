@@ -36,13 +36,13 @@ glimpse(dat)
 ```
 
 ```{r}
-# Set up panel structure
+# Setting up panel structure
 dat <- dat %>%
   arrange(iso3n, year)
 ```
 
 ```{r}
-# Generate one-year lags
+# Generating one-year lags
 dat <- dat %>%
   group_by(iso3n) %>%
   mutate(
@@ -54,7 +54,7 @@ dat <- dat %>%
 
 
 ```{r}
-# Generate one-year lags for the remaining controls
+# Generating one-year lags for the remaining controls
 dat <- dat %>%
   arrange(iso3n, year) %>%
   group_by(iso3n) %>%
@@ -79,7 +79,7 @@ MODEL 1
 ```{r}
 library(fixest)
 
-# Create estimation sample for Model 1
+# estimation sample for Model 1
 model1_data <- dat %>%
   filter(sample == 1) %>%
   drop_na(
@@ -97,7 +97,7 @@ model1_data <- dat %>%
     iso3n
   )
 
-# Check estimation sample
+# Checking estimation sample
 nrow(model1_data)
 ```
 
